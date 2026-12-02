@@ -87,6 +87,10 @@ CREATE POLICY "Public can view approved reviews"
     ON public.reviews FOR SELECT 
     USING (is_approved = true);
 
+CREATE POLICY "Public visitors can submit reviews"
+    ON public.reviews FOR INSERT
+    WITH CHECK (true);
+
 CREATE POLICY "Authenticated admins can manage all reviews" 
     ON public.reviews FOR ALL 
     TO authenticated 

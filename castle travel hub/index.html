@@ -327,31 +327,6 @@
         </div>
     </section>
 
-    <!-- ◢◤ REVIEWS SECTION ◥◣ --> 
-    <section class="reviews">
-        <div class="section-header">
-            <h2>What Our Travelers Say</h2>
-            <p>Real travel stories shared by our happy clients.</p>
-        </div>
-
-        <div class="reviews-grid">
-            <div class="review-card" data-aos="fade-up">
-                <p>"Excellent customer service! The Innova Crysta was spotless, and the driver was friendly and extremely helpful with navigating Munnar's mountain curves."</p>
-                <h4>- Rahul, Mumbai</h4>
-            </div>
-
-            <div class="review-card" data-aos="fade-up" data-aos-delay="100">
-                <p>"Booking our family trip through Castle Travel Hub was seamless. The houseboat experience in Alleppey they recommended was the highlight of our vacation."</p>
-                <h4>- Sarah, UK</h4>
-            </div>
-
-            <div class="review-card" data-aos="fade-up" data-aos-delay="200">
-                <p>"Outstanding 24/7 client support. We requested a last-minute routing adjustment on the third day, and they coordinated it in under an hour."</p>
-                <h4>- Ahmed, UAE</h4>
-            </div>
-        </div>
-    </section>
-
     <!-- ◢◤ STATS SECTION ◥◣ --> 
     <section class="stats">
         <div class="stat" data-aos="zoom-in">
@@ -395,6 +370,65 @@
             </div>
 
             <button id="nextBtn" class="gallery-btn">❯</button>
+        </div>
+    </section>
+
+    <!-- ◢◤ REVIEWS SECTION ◥◣ --> 
+    <section class="reviews" id="reviews">
+        <div class="section-header">
+            <h2>What Our Travelers Say</h2>
+            <p>Real travel stories shared by our happy clients.</p>
+        </div>
+
+        <div class="reviews-carousel-wrapper" data-aos="fade-up">
+            <div class="reviews-grid" id="public-reviews-grid">
+                <div class="review-card">
+                    <div class="review-card-top">
+                        <div class="review-stars" aria-label="5 out of 5 stars">★★★★★ <span>5/5</span></div>
+                        <span class="review-date">Verified Review</span>
+                    </div>
+                    <p>"Excellent customer service! The Innova Crysta was spotless, and the driver was friendly and extremely helpful with navigating Munnar's mountain curves."</p>
+                    <div class="review-card-footer">
+                        <h4>- Rahul, Mumbai</h4>
+                    </div>
+                </div>
+
+                <div class="review-card">
+                    <div class="review-card-top">
+                        <div class="review-stars" aria-label="5 out of 5 stars">★★★★★ <span>5/5</span></div>
+                        <span class="review-date">Verified Review</span>
+                    </div>
+                    <p>"Booking our family trip through Castle Travel Hub was seamless. The houseboat experience in Alleppey they recommended was the highlight of our vacation."</p>
+                    <div class="review-card-footer">
+                        <h4>- Sarah, UK</h4>
+                    </div>
+                </div>
+
+                <div class="review-card">
+                    <div class="review-card-top">
+                        <div class="review-stars" aria-label="5 out of 5 stars">★★★★★ <span>5/5</span></div>
+                        <span class="review-date">Verified Review</span>
+                    </div>
+                    <p>"Outstanding 24/7 client support. We requested a last-minute routing adjustment on the third day, and they coordinated it in under an hour."</p>
+                    <div class="review-card-footer">
+                        <h4>- Ahmed, UAE</h4>
+                    </div>
+                </div>
+            </div>
+
+            <div class="reviews-controls" id="reviews-controls" style="display: none;">
+                <button type="button" class="reviews-nav-btn" id="reviews-prev-btn" aria-label="Previous review">❮</button>
+                <div class="reviews-dots" id="reviews-dots"></div>
+                <button type="button" class="reviews-nav-btn" id="reviews-next-btn" aria-label="Next review">❯</button>
+            </div>
+        </div>
+
+        <div class="reviews-feedback-cta" style="max-width: 1240px; margin: 40px auto 0;">
+            <div>
+                <h4>Enjoyed travelling with us?</h4>
+                <p>Leave a quick star rating and share your experience.</p>
+            </div>
+            <button type="button" class="feedback-trigger-btn" data-open-feedback>⭐ Give Feedback</button>
         </div>
     </section>
 

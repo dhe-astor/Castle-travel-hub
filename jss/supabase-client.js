@@ -265,6 +265,15 @@
             async getUser() {
                 const session = await this.getSession();
                 return session?.user || null;
+            },
+            async hasLiveSupabaseSession() {
+                if (!supabaseClient) return false;
+                try {
+                    const { data } = await supabaseClient.auth.getSession();
+                    return Boolean(data?.session);
+                } catch (e) {
+                    return false;
+                }
             }
         },
 
@@ -520,6 +529,34 @@
 
         // ================= REVIEWS =================
         reviews: {
+            _queueKey: 'castle_local_reviews_queue',
+            _errKey: 'castle_last_reviews_error',
+            _getLocalQueue() {
+                try {
+                    const raw = localStorage.getItem(this._queueKey);
+                    const parsed = raw ? JSON.parse(raw) : [];
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (e) {
+                    return [];
+                }
+            },
+            _setLocalQueue(list) {
+                try {
+                    localStorage.setItem(this._queueKey, JSON.stringify(list));
+                } catch (e) {}
+            },
+            getLastInsertError() {
+                try {
+                    return localStorage.getItem(this._errKey) || '';
+                } catch (e) {
+                    return '';
+                }
+            },
+            clearLastInsertError() {
+                try {
+                    localStorage.removeItem(this._errKey);
+                } catch (e) {}
+            },
             async getAll(onlyApproved = false) {
                 const res = await queryTable(REVIEWS_TABLES, (q) => {
                     let query = q.select('*').order('created_at', { ascending: false });
@@ -527,56 +564,110 @@
                     return query;
                 });
 
+                const localQueued = this._getLocalQueue().map(row => ({
+                    ...row,
+                    isLocalFallback: true
+                }));
+
                 if (res && Array.isArray(res.data)) {
                     let list = res.data.map(row => ({
                         id: row.id,
                         name: row.name || 'Traveler',
-                        rating: parseInt(row.rating) || 5,
+                        rating: parseInt(row.rating, 10) || 5,
                         review: row.review || '',
                         image_url: row.image_url || '',
-                        approved: Boolean(row.approved),
+                        approved: Boolean(row.approved !== undefined ? row.approved : row.is_approved),
                         created_at: row.created_at
                     }));
-                    if (onlyApproved) list = list.filter(r => r.approved);
-                    return list;
+                    let merged = [...localQueued, ...list];
+                    if (onlyApproved) merged = merged.filter(r => r.approved);
+                    return merged;
                 }
 
-                let list = StorageEngine.get('reviews') || [];
-                if (onlyApproved) list = list.filter(r => r.approved);
-                return list;
+                let fallback = StorageEngine.get('reviews') || [];
+                const seen = new Set(localQueued.map(r => r.id));
+                let merged = [...localQueued, ...fallback.filter(r => !seen.has(r.id))];
+                if (onlyApproved) merged = merged.filter(r => r.approved);
+                return merged;
             },
             async create(item) {
                 const payload = {
-                    name: item.name,
-                    rating: parseInt(item.rating) || 5,
-                    review: item.review || item.comment || '',
+                    name: (item.name && item.name.trim()) ? item.name.trim() : 'Guest Traveler',
+                    rating: Math.min(5, Math.max(1, parseInt(item.rating, 10) || 5)),
+                    review: (item.review || item.comment || '').trim(),
                     image_url: item.image_url || '',
                     approved: item.approved !== undefined ? item.approved : false
                 };
 
+                let lastErrorMsg = '';
                 for (const t of REVIEWS_TABLES) {
                     try {
                         if (supabaseClient) {
                             const { data, error } = await supabaseClient.from(t).insert([payload]).select();
-                            if (!error && data && data.length > 0) return data[0];
+                            if (!error && data && data.length > 0) {
+                                this.clearLastInsertError();
+                                return data[0];
+                            }
+                            // Public RLS may permit INSERT while restricting SELECT on unapproved rows
+                            const insertOnly = await supabaseClient.from(t).insert([payload]);
+                            if (!insertOnly.error) {
+                                this.clearLastInsertError();
+                                return { id: 'rev-' + Date.now(), ...payload, created_at: new Date().toISOString() };
+                            }
+                            lastErrorMsg = insertOnly.error.message || 'Insert blocked';
+                            console.warn(`Supabase reviews insert (${t}) notice:`, lastErrorMsg);
                         }
-                    } catch (e) {}
+                    } catch (e) {
+                        lastErrorMsg = e?.message || 'Insert exception';
+                    }
                 }
 
-                const list = StorageEngine.get('reviews') || [];
-                const localItem = { id: 'rev-' + Date.now(), ...payload, created_at: new Date().toISOString() };
-                list.unshift(localItem);
-                StorageEngine.set('reviews', list);
+                if (supabaseClient && lastErrorMsg) {
+                    try { localStorage.setItem(this._errKey, lastErrorMsg); } catch (e) {}
+                }
+
+                const localItem = {
+                    id: 'local-rev-' + Date.now(),
+                    ...payload,
+                    created_at: new Date().toISOString(),
+                    isLocalFallback: true
+                };
+                const queue = this._getLocalQueue();
+                queue.unshift(localItem);
+                this._setLocalQueue(queue);
                 return localItem;
             },
             async update(id, updates) {
-                for (const t of REVIEWS_TABLES) {
-                    try {
-                        if (supabaseClient) {
+                const idStr = String(id);
+                if (idStr.startsWith('local-rev-')) {
+                    const queue = this._getLocalQueue();
+                    const idx = queue.findIndex(r => r.id === id);
+                    if (idx !== -1) {
+                        queue[idx] = { ...queue[idx], ...updates };
+                        this._setLocalQueue(queue);
+                        return queue[idx];
+                    }
+                }
+
+                const isLocalSeedId = idStr.startsWith('rev-');
+                let lastSupabaseError = null;
+                if (supabaseClient && !isLocalSeedId) {
+                    for (const t of REVIEWS_TABLES) {
+                        try {
                             const { data, error } = await supabaseClient.from(t).update(updates).eq('id', id).select();
-                            if (!error && data) return data[0];
+                            if (!error && data && data.length > 0) return data[0];
+                            // If SELECT after UPDATE is blocked by RLS, check update-only
+                            const updOnly = await supabaseClient.from(t).update(updates).eq('id', id);
+                            if (!updOnly.error) return { id, ...updates };
+                            lastSupabaseError = updOnly.error;
+                        } catch (e) {
+                            lastSupabaseError = e;
                         }
-                    } catch (e) {}
+                    }
+                    if (lastSupabaseError) {
+                        console.warn('Supabase reviews update error:', lastSupabaseError.message || lastSupabaseError);
+                        throw new Error(lastSupabaseError.message || 'Could not update feedback in Supabase (check RLS/Auth).');
+                    }
                 }
 
                 const list = StorageEngine.get('reviews') || [];
@@ -592,13 +683,34 @@
                 return this.update(id, { approved });
             },
             async delete(id) {
-                for (const t of REVIEWS_TABLES) {
-                    try {
-                        if (supabaseClient) {
+                const idStr = String(id);
+                if (idStr.startsWith('local-rev-')) {
+                    const queue = this._getLocalQueue().filter(r => r.id !== id);
+                    this._setLocalQueue(queue);
+                    return true;
+                }
+
+                const isLocalSeedId = idStr.startsWith('rev-');
+                let lastSupabaseError = null;
+
+                if (supabaseClient && !isLocalSeedId) {
+                    for (const t of REVIEWS_TABLES) {
+                        try {
                             const { error } = await supabaseClient.from(t).delete().eq('id', id);
-                            if (!error) return true;
+                            if (!error) {
+                                let list = StorageEngine.get('reviews') || [];
+                                StorageEngine.set('reviews', list.filter(r => r.id !== id));
+                                return true;
+                            }
+                            lastSupabaseError = error;
+                        } catch (e) {
+                            lastSupabaseError = e;
                         }
-                    } catch (e) {}
+                    }
+                    if (lastSupabaseError) {
+                        console.warn('Supabase reviews delete error:', lastSupabaseError.message || lastSupabaseError);
+                        throw new Error(lastSupabaseError.message || 'Could not delete feedback from Supabase (check RLS/Auth).');
+                    }
                 }
 
                 let list = StorageEngine.get('reviews') || [];

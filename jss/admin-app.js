@@ -9,6 +9,8 @@ window.AdminApp = (function () {
     let currentGallery = [];
     let currentDestinations = [];
     let currentSettings = {};
+    let currentFeedbackFilter = 'all';
+    let currentFeedbackSearch = '';
 
     let confirmCallback = null;
 
@@ -66,22 +68,44 @@ window.AdminApp = (function () {
         if (!window.CastleDB) return;
         try {
             const status = await window.CastleDB.checkDatabaseStatus();
+            const hasLiveSession = await window.CastleDB.auth.hasLiveSupabaseSession();
+            const lastReviewErr = window.CastleDB.reviews.getLastInsertError();
             const statusContainer = document.getElementById('db-health-banner');
-            if (statusContainer) {
-                if (status.isConfigured && status.allTablesExist) {
-                    statusContainer.innerHTML = `
-                        <div style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 12px 18px; border-radius: var(--radius-sm); margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
-                            <div>🟢 <strong>Supabase Connected:</strong> Tables detected and synced (Enquiries, Destinations, Gallery, Reviews, Settings).</div>
-                        </div>
-                    `;
-                } else if (status.isConfigured) {
-                    statusContainer.innerHTML = `
-                        <div style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 12px 18px; border-radius: var(--radius-sm); margin-bottom: 20px;">
-                            <div>🟢 <strong>Supabase Connected:</strong> Database synced with smart table detection.</div>
-                        </div>
-                    `;
-                }
+            if (!statusContainer) return;
+
+            let html = '';
+            if (status.isConfigured && status.allTablesExist) {
+                html += `
+                    <div style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 12px 18px; border-radius: var(--radius-sm); margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
+                        <div>🟢 <strong>Supabase Connected:</strong> Tables detected and synced (Enquiries, Destinations, Gallery, Reviews, Settings).</div>
+                    </div>
+                `;
+            } else if (status.isConfigured) {
+                html += `
+                    <div style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 12px 18px; border-radius: var(--radius-sm); margin-bottom: 12px;">
+                        <div>🟢 <strong>Supabase Connected:</strong> Database synced with smart table detection.</div>
+                    </div>
+                `;
             }
+
+            if (status.isConfigured && !hasLiveSession) {
+                html += `
+                    <div style="background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; padding: 12px 18px; border-radius: var(--radius-sm); margin-bottom: 12px; font-size: 0.9rem;">
+                        ⚠️ <strong>Fallback Login Active:</strong> You are signed in with demo credentials instead of a Supabase Auth account. If Supabase Row Level Security (RLS) is enabled on <code>reviews</code>, pending feedback (<code>approved = false</code>), approvals, or deletes may be blocked by Supabase until you sign in with a user created under <em>Supabase → Authentication → Users</em>.
+                    </div>
+                `;
+            }
+
+            if (lastReviewErr) {
+                html += `
+                    <div style="background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; padding: 12px 18px; border-radius: var(--radius-sm); margin-bottom: 16px; font-size: 0.9rem;">
+                        ❌ <strong>Public Feedback Insert Blocked by Supabase:</strong> <code>${escapeHtml(lastReviewErr)}</code><br>
+                        <span style="display: inline-block; margin-top: 6px;">Run in Supabase SQL Editor: <code>CREATE POLICY "Public visitors can submit reviews" ON public.reviews FOR INSERT WITH CHECK (true);</code></span>
+                    </div>
+                `;
+            }
+
+            statusContainer.innerHTML = html;
         } catch (e) {
             console.warn('DB check error:', e);
         }
@@ -131,6 +155,7 @@ window.AdminApp = (function () {
         const titleMap = {
             dashboard: 'Overview Dashboard',
             enquiries: 'Enquiries Management',
+            feedback: 'Customer Feedback',
             reviews: 'Reviews & Feedback',
             gallery: 'Photo Gallery Management',
             destinations: 'Destinations Management',
@@ -138,6 +163,10 @@ window.AdminApp = (function () {
         };
         const titleEl = document.getElementById('pageTitleHeading');
         if (titleEl) titleEl.textContent = titleMap[tabName] || 'Admin Dashboard';
+
+        if (tabName === 'feedback' || tabName === 'reviews' || tabName === 'dashboard') {
+            loadReviews().then(updateDashboardStats).catch(() => {});
+        }
     }
 
     // ================= DATA LOADING =================
@@ -160,12 +189,15 @@ window.AdminApp = (function () {
         const totalEnq = Array.isArray(currentEnquiries) ? currentEnquiries.length : 0;
         const unreadEnq = Array.isArray(currentEnquiries) ? currentEnquiries.filter(e => e.status === 'new' || e.status === 'unread').length : 0;
         const totalRev = Array.isArray(currentReviews) ? currentReviews.length : 0;
+        const pendingFeedback = Array.isArray(currentReviews) ? currentReviews.filter(r => !r.approved).length : 0;
         const totalGal = Array.isArray(currentGallery) ? currentGallery.length : 0;
         const totalDest = Array.isArray(currentDestinations) ? currentDestinations.length : 0;
 
         document.getElementById('stat-total-enquiries').textContent = totalEnq;
         document.getElementById('stat-unread-enquiries').textContent = unreadEnq;
         document.getElementById('stat-total-reviews').textContent = totalRev;
+        const pendingFeedbackEl = document.getElementById('stat-pending-feedback');
+        if (pendingFeedbackEl) pendingFeedbackEl.textContent = pendingFeedback;
         document.getElementById('stat-total-gallery').textContent = totalGal;
         document.getElementById('stat-total-destinations').textContent = totalDest;
 
@@ -175,7 +207,14 @@ window.AdminApp = (function () {
             badge.style.display = unreadEnq > 0 ? 'inline-block' : 'none';
         }
 
+        const feedbackBadge = document.getElementById('sidebar-feedback-badge');
+        if (feedbackBadge) {
+            feedbackBadge.textContent = pendingFeedback;
+            feedbackBadge.style.display = pendingFeedback > 0 ? 'inline-block' : 'none';
+        }
+
         renderDashboardRecentEnquiries();
+        renderDashboardRecentFeedback();
     }
 
     // ================= ENQUIRIES =================
@@ -321,11 +360,110 @@ window.AdminApp = (function () {
         });
     }
 
-    // ================= REVIEWS =================
+    // ================= REVIEWS & FEEDBACK =================
+    function formatReviewCommentHtml(review) {
+        const reviewText = (review || '').trim();
+        return reviewText
+            ? `"${escapeHtml(reviewText)}"`
+            : `<span style="color: var(--admin-text-muted); font-style: italic;">No written description (rating only)</span>`;
+    }
+
+    function formatStars(rating) {
+        const score = Math.min(5, Math.max(1, parseInt(rating, 10) || 5));
+        return '★'.repeat(score) + '☆'.repeat(5 - score);
+    }
+
     async function loadReviews() {
         const data = await window.CastleDB.reviews.getAll(false);
         currentReviews = Array.isArray(data) ? data : [];
         renderReviewsTable(currentReviews);
+        renderFeedbackTable();
+    }
+
+    function getFilteredFeedbackList() {
+        return currentReviews.filter(rev => {
+            if (currentFeedbackFilter === 'pending' && rev.approved) return false;
+            if (currentFeedbackFilter === 'approved' && !rev.approved) return false;
+            if (currentFeedbackSearch) {
+                const nameMatch = (rev.name || '').toLowerCase().includes(currentFeedbackSearch);
+                const textMatch = (rev.review || '').toLowerCase().includes(currentFeedbackSearch);
+                if (!nameMatch && !textMatch) return false;
+            }
+            return true;
+        });
+    }
+
+    function renderDashboardRecentFeedback() {
+        const tbody = document.getElementById('dashboard-recent-feedback-table');
+        if (!tbody) return;
+        const recent = Array.isArray(currentReviews) ? currentReviews.slice(0, 5) : [];
+
+        if (recent.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--admin-text-muted);">No customer feedback yet.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = recent.map(rev => {
+            const dateStr = rev.created_at ? new Date(rev.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+            return `
+                <tr>
+                    <td>${dateStr}</td>
+                    <td><strong>${escapeHtml(rev.name || 'Guest Traveler')}</strong></td>
+                    <td style="color: #eab308; font-size: 1.05rem; white-space: nowrap;">${formatStars(rev.rating)}</td>
+                    <td style="max-width: 280px; font-size: 0.85rem;">${formatReviewCommentHtml(rev.review)}</td>
+                    <td><span class="badge ${rev.approved ? 'badge-active' : 'badge-inactive'}">${rev.approved ? 'Approved' : 'Pending'}</span></td>
+                    <td>
+                        <div class="table-actions">
+                            <button class="action-btn" onclick="window.AdminApp.toggleReviewApproval('${rev.id}', ${!rev.approved})">${rev.approved ? 'Hide' : 'Approve'}</button>
+                            <button class="action-btn delete" onclick="window.AdminApp.deleteReview('${rev.id}')">Delete</button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderFeedbackTable() {
+        const tbody = document.getElementById('feedback-table-body');
+        const approveAllBtn = document.getElementById('feedback-approve-all-btn');
+        const pendingCount = Array.isArray(currentReviews) ? currentReviews.filter(r => !r.approved).length : 0;
+        if (approveAllBtn) {
+            approveAllBtn.textContent = pendingCount > 0 ? `✓ Approve All (${pendingCount})` : '✓ All Approved';
+            approveAllBtn.disabled = pendingCount === 0;
+            approveAllBtn.style.opacity = pendingCount === 0 ? '0.6' : '1';
+        }
+        if (!tbody) return;
+        const list = getFilteredFeedbackList();
+
+        if (!Array.isArray(list) || list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--admin-text-muted); padding: 30px;">No customer feedback found.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = list.map(rev => {
+            const dateStr = rev.created_at ? new Date(rev.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+            return `
+                <tr>
+                    <td style="font-size: 0.85rem; color: var(--admin-text-muted); white-space: nowrap;">${dateStr}</td>
+                    <td><strong>${escapeHtml(rev.name || 'Guest Traveler')}</strong></td>
+                    <td style="color: #eab308; font-size: 1.1rem; white-space: nowrap;">${formatStars(rev.rating)} <span style="font-size: 0.8rem; color: var(--admin-text-muted);">(${rev.rating || 5}/5)</span></td>
+                    <td style="max-width: 340px; font-size: 0.85rem;">${formatReviewCommentHtml(rev.review)}</td>
+                    <td>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                            <input type="checkbox" ${rev.approved ? 'checked' : ''} onchange="window.AdminApp.toggleReviewApproval('${rev.id}', this.checked)">
+                            <span class="badge ${rev.approved ? 'badge-active' : 'badge-inactive'}">${rev.approved ? 'Approved' : 'Pending'}</span>
+                        </label>
+                    </td>
+                    <td>
+                        <div class="table-actions">
+                            <button class="action-btn" onclick="window.AdminApp.toggleReviewApproval('${rev.id}', ${!rev.approved})">${rev.approved ? 'Hide' : 'Approve'}</button>
+                            <button class="action-btn" onclick="window.AdminApp.showEditReviewModal('${rev.id}')">Edit</button>
+                            <button class="action-btn delete" onclick="window.AdminApp.deleteReview('${rev.id}')">Delete</button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
     }
 
     function renderReviewsTable(list) {
@@ -338,13 +476,12 @@ window.AdminApp = (function () {
         }
 
         tbody.innerHTML = list.map(rev => {
-            const stars = '★'.repeat(rev.rating || 5) + '☆'.repeat(5 - (rev.rating || 5));
             return `
                 <tr>
-                    <td><strong>${escapeHtml(rev.name)}</strong></td>
+                    <td><strong>${escapeHtml(rev.name || 'Guest Traveler')}</strong></td>
                     <td>Verified Guest</td>
-                    <td style="color: #eab308; font-size: 1.1rem;">${stars}</td>
-                    <td style="max-width: 320px; font-size: 0.85rem;">"${escapeHtml(rev.review)}"</td>
+                    <td style="color: #eab308; font-size: 1.1rem;">${formatStars(rev.rating)}</td>
+                    <td style="max-width: 320px; font-size: 0.85rem;">${formatReviewCommentHtml(rev.review)}</td>
                     <td>
                         <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                             <input type="checkbox" ${rev.approved ? 'checked' : ''} onchange="window.AdminApp.toggleReviewApproval('${rev.id}', this.checked)">
@@ -385,18 +522,58 @@ window.AdminApp = (function () {
     }
 
     async function toggleReviewApproval(id, approved) {
-        await window.CastleDB.reviews.toggleApproval(id, approved);
-        showToast(`Review ${approved ? 'approved for public display' : 'hidden from public display'}`);
-        await loadReviews();
-        updateDashboardStats();
+        try {
+            await window.CastleDB.reviews.toggleApproval(id, approved);
+            showToast(`Feedback ${approved ? 'approved for public display' : 'hidden from public display'}`);
+            await loadReviews();
+            updateDashboardStats();
+        } catch (err) {
+            showToast(err.message || 'Could not update feedback status', 'error');
+        }
+    }
+
+    function approveAllFeedback() {
+        const pendingList = Array.isArray(currentReviews) ? currentReviews.filter(r => !r.approved) : [];
+        if (pendingList.length === 0) {
+            showToast('All feedbacks are already approved');
+            return;
+        }
+
+        confirmDialog(
+            'Approve All Feedback',
+            `Approve all ${pendingList.length} pending customer feedback(s) so they appear on the public website?`,
+            async () => {
+                const approveAllBtn = document.getElementById('feedback-approve-all-btn');
+                if (approveAllBtn) {
+                    approveAllBtn.disabled = true;
+                    approveAllBtn.textContent = 'Approving...';
+                }
+                try {
+                    await Promise.all(
+                        pendingList.map(rev => window.CastleDB.reviews.toggleApproval(rev.id, true))
+                    );
+                    showToast(`Approved ${pendingList.length} feedback(s) for public display`);
+                    await loadReviews();
+                    updateDashboardStats();
+                } catch (err) {
+                    showToast(err.message || 'Could not approve all feedback', 'error');
+                    await loadReviews();
+                    updateDashboardStats();
+                }
+            }
+        );
     }
 
     function deleteReview(id) {
-        confirmDialog('Delete Review', 'Are you sure you want to delete this customer review?', async () => {
-            await window.CastleDB.reviews.delete(id);
-            showToast('Review deleted successfully');
-            await loadReviews();
-            updateDashboardStats();
+        confirmDialog('Delete Feedback', 'Are you sure you want to permanently delete this customer feedback?', async () => {
+            try {
+                await window.CastleDB.reviews.delete(id);
+                showToast('Feedback deleted successfully');
+                await loadReviews();
+                updateDashboardStats();
+            } catch (err) {
+                showToast(err.message || 'Could not delete feedback', 'error');
+            }
         });
     }
 
@@ -592,6 +769,29 @@ window.AdminApp = (function () {
                 } else {
                     renderEnquiriesTable(currentEnquiries.filter(e => e.status === filter));
                 }
+            });
+        });
+
+        // Feedback search, refresh & filter buttons
+        document.getElementById('feedback-search-input')?.addEventListener('input', (e) => {
+            currentFeedbackSearch = e.target.value.toLowerCase().trim();
+            renderFeedbackTable();
+        });
+
+        document.getElementById('feedback-refresh-btn')?.addEventListener('click', async () => {
+            await loadReviews();
+            updateDashboardStats();
+            showToast('Feedback list refreshed');
+        });
+
+        document.getElementById('feedback-approve-all-btn')?.addEventListener('click', approveAllFeedback);
+
+        document.querySelectorAll('[data-feedback-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('[data-feedback-filter]').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentFeedbackFilter = btn.getAttribute('data-feedback-filter') || 'all';
+                renderFeedbackTable();
             });
         });
 

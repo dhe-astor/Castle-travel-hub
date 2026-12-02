@@ -163,29 +163,44 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!destinationGrid) return;
         try {
             const destinations = await window.CastleDB.destinations.getAll(true);
-            if (destinations && destinations.length > 0) {
-                destinationGrid.innerHTML = '';
-                destinations.forEach((dest, index) => {
-                    const card = document.createElement('div');
-                    card.className = `destination-card filter-item`;
-                    card.setAttribute('data-aos', 'fade-up');
-                    card.setAttribute('data-aos-delay', (index % 4) * 100);
-                    card.innerHTML = `
-                        <div class="destination-image-wrapper">
-                            <img src="${dest.image_url}" alt="${dest.name}" onerror="this.src='/Images/destinations/munnar.jpg'">
-                            ${dest.duration ? `<span class="destination-badge">${dest.duration}</span>` : ''}
-                        </div>
-                        <div class="destination-info">
-                            <h3>${dest.name}</h3>
-                            <p>${dest.description}</p>
-                            ${dest.price ? `<div style="color: #047857; font-weight: 700; margin-top: 8px;">Starting ₹${dest.price.toLocaleString('en-IN')}</div>` : ''}
-                        </div>
-                    `;
-                    destinationGrid.appendChild(card);
-                });
+            destinationGrid.innerHTML = '';
+
+            if (!Array.isArray(destinations) || destinations.length === 0) {
+                destinationGrid.innerHTML = `<p style="grid-column: 1 / -1; text-align: center; color: var(--gray-600); padding: 30px;">No destinations added yet. Please check back soon!</p>`;
+                return;
             }
+
+            destinations.forEach((dest, index) => {
+                const card = document.createElement('div');
+                card.className = 'destination-card';
+                card.setAttribute('data-aos', 'fade-up');
+                card.setAttribute('data-aos-delay', (index % 4) * 100);
+                const imgHtml = dest.image_url
+                    ? `<img src="${escapeHtml(dest.image_url)}" alt="${escapeHtml(dest.name)}" onerror="this.style.display='none'">`
+                    : '';
+                const durationHtml = dest.duration
+                    ? `<span class="destination-badge">${escapeHtml(dest.duration)}</span>`
+                    : '';
+                const priceHtml = dest.price
+                    ? `<div style="color: #047857; font-weight: 700; margin-top: 8px;">Starting ₹${Number(dest.price).toLocaleString('en-IN')}</div>`
+                    : '';
+
+                card.innerHTML = `
+                    <div class="destination-image-wrapper">
+                        ${imgHtml}
+                        ${durationHtml}
+                    </div>
+                    <div class="destination-info">
+                        <h3>${escapeHtml(dest.name)}</h3>
+                        <p>${escapeHtml(dest.description)}</p>
+                        ${priceHtml}
+                    </div>
+                `;
+                destinationGrid.appendChild(card);
+            });
         } catch (err) {
             console.warn('Destinations sync notice:', err);
+            destinationGrid.innerHTML = `<p style="grid-column: 1 / -1; text-align: center; color: var(--gray-600); padding: 30px;">Unable to load destinations right now.</p>`;
         }
     }
 

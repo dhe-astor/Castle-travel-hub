@@ -20,44 +20,7 @@
             instagram: 'https://instagram.com/castletravelhub',
             facebook: 'https://facebook.com/castletravelhub'
         },
-        destinations: [
-            {
-                id: 'dest-1',
-                name: 'Munnar',
-                description: 'Situated at 1,600m above sea level, Munnar features sprawling green tea estates, clean mountain streams, and the majestic Anamudi peak.',
-                image_url: '/Images/destinations/munnar.jpg',
-                price: 14999,
-                duration: '5 Days / 4 Nights',
-                visible: true
-            },
-            {
-                id: 'dest-2',
-                name: 'Alleppey (Alappuzha)',
-                description: 'Renowned for houseboat cruises along the tranquil backwaters, lush paddy fields, and iconic coconut tree fringed shorelines.',
-                image_url: '/Images/destinations/alleppey.jpg',
-                price: 22500,
-                duration: '6 Days / 5 Nights',
-                visible: true
-            },
-            {
-                id: 'dest-3',
-                name: 'Wayanad',
-                description: 'A bio-diverse hill district offering spiced plantations, waterfalls, ancient Edakkal caves, wild elephant spotting, and peak trekking.',
-                image_url: '/Images/destinations/wayanad.jpg',
-                price: 11999,
-                duration: '4 Days / 3 Nights',
-                visible: true
-            },
-            {
-                id: 'dest-4',
-                name: 'Kovalam',
-                description: 'Famous for its shallow waters, low tidal currents, and three adjacent crescent beaches separated by rocky outcroppings.',
-                image_url: '/Images/destinations/kovalam.jpg',
-                price: 16500,
-                duration: '4 Days / 3 Nights',
-                visible: true
-            }
-        ],
+        destinations: [],
         reviews: [
             {
                 id: 'rev-1',
@@ -373,9 +336,9 @@
                 if (res && Array.isArray(res.data)) {
                     let list = res.data.map(row => ({
                         id: row.id,
-                        name: row.name || 'Kerala Spot',
+                        name: row.name || 'Destination',
                         description: row.description || '',
-                        image_url: row.image_url || '/Images/destinations/munnar.jpg',
+                        image_url: row.image_url || '',
                         price: row.price || null,
                         duration: row.duration || null,
                         visible: row.visible !== undefined ? row.visible : true,
@@ -399,13 +362,20 @@
                     visible: dest.visible !== undefined ? dest.visible : true
                 };
 
-                for (const t of DESTINATION_TABLES) {
-                    try {
-                        if (supabaseClient) {
+                if (supabaseClient) {
+                    let lastSupabaseError = null;
+                    for (const t of DESTINATION_TABLES) {
+                        try {
                             const { data, error } = await supabaseClient.from(t).insert([payload]).select();
                             if (!error && data && data.length > 0) return data[0];
+                            lastSupabaseError = error;
+                        } catch (e) {
+                            lastSupabaseError = e;
                         }
-                    } catch (e) {}
+                    }
+                    if (lastSupabaseError) {
+                        throw new Error(`Supabase destinations save error: ${lastSupabaseError.message || lastSupabaseError}`);
+                    }
                 }
 
                 const list = StorageEngine.get('destinations') || [];
@@ -415,13 +385,21 @@
                 return localItem;
             },
             async update(id, updates) {
-                for (const t of DESTINATION_TABLES) {
-                    try {
-                        if (supabaseClient) {
+                const isLocalId = String(id).startsWith('dest-');
+                if (supabaseClient && !isLocalId) {
+                    let lastSupabaseError = null;
+                    for (const t of DESTINATION_TABLES) {
+                        try {
                             const { data, error } = await supabaseClient.from(t).update(updates).eq('id', id).select();
-                            if (!error && data) return data[0];
+                            if (!error && data && data.length > 0) return data[0];
+                            lastSupabaseError = error;
+                        } catch (e) {
+                            lastSupabaseError = e;
                         }
-                    } catch (e) {}
+                    }
+                    if (lastSupabaseError) {
+                        throw new Error(`Supabase destinations update error: ${lastSupabaseError.message || lastSupabaseError}`);
+                    }
                 }
 
                 const list = StorageEngine.get('destinations') || [];
@@ -434,13 +412,27 @@
                 return null;
             },
             async delete(id) {
-                for (const t of DESTINATION_TABLES) {
-                    try {
-                        if (supabaseClient) {
+                const isLocalId = String(id).startsWith('dest-');
+                if (supabaseClient && !isLocalId) {
+                    let lastSupabaseError = null;
+                    for (const t of DESTINATION_TABLES) {
+                        try {
+                            const { data: existing } = await supabaseClient.from(t).select('image_url').eq('id', id).limit(1);
                             const { error } = await supabaseClient.from(t).delete().eq('id', id);
-                            if (!error) return true;
+                            if (!error) {
+                                if (existing && existing[0]?.image_url) {
+                                    await window.CastleDB.storage.deleteByPublicUrl(existing[0].image_url, 'destinations');
+                                }
+                                return true;
+                            }
+                            lastSupabaseError = error;
+                        } catch (e) {
+                            lastSupabaseError = e;
                         }
-                    } catch (e) {}
+                    }
+                    if (lastSupabaseError) {
+                        throw new Error(`Supabase destinations delete error: ${lastSupabaseError.message || lastSupabaseError}`);
+                    }
                 }
 
                 let list = StorageEngine.get('destinations') || [];
@@ -778,20 +770,17 @@
                 }
 
                 if (supabaseClient) {
-                    try {
-                        const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-                        const filePath = `${Date.now()}_${cleanName}`;
-                        const { data, error } = await supabaseClient.storage.from(bucket).upload(filePath, file, {
-                            cacheControl: '3600',
-                            upsert: false
-                        });
-                        if (!error) {
-                            const { data: publicUrlData } = supabaseClient.storage.from(bucket).getPublicUrl(filePath);
-                            return publicUrlData.publicUrl;
-                        }
-                    } catch (uploadErr) {
-                        console.warn('Supabase storage bucket notice:', uploadErr);
+                    const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+                    const filePath = `${Date.now()}_${cleanName}`;
+                    const { error } = await supabaseClient.storage.from(bucket).upload(filePath, file, {
+                        cacheControl: '3600',
+                        upsert: false
+                    });
+                    if (error) {
+                        throw new Error(`Supabase Storage (${bucket}) error: ${error.message}. Ensure the "${bucket}" bucket exists and is public with upload policies.`);
                     }
+                    const { data: publicUrlData } = supabaseClient.storage.from(bucket).getPublicUrl(filePath);
+                    return publicUrlData.publicUrl;
                 }
 
                 // In Fallback/Demo mode: convert to DataURL
@@ -801,6 +790,19 @@
                     reader.onerror = () => reject(new Error('Failed to read image file'));
                     reader.readAsDataURL(file);
                 });
+            },
+            async deleteByPublicUrl(imageUrl, bucket = 'destinations') {
+                if (!supabaseClient || !imageUrl) return;
+                const marker = `/storage/v1/object/public/${bucket}/`;
+                const idx = imageUrl.indexOf(marker);
+                if (idx === -1) return;
+                const objectPath = decodeURIComponent(imageUrl.slice(idx + marker.length).split('?')[0]);
+                if (!objectPath) return;
+                try {
+                    await supabaseClient.storage.from(bucket).remove([objectPath]);
+                } catch (e) {
+                    console.warn('Storage cleanup notice:', e);
+                }
             }
         }
     };

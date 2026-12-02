@@ -668,7 +668,7 @@ window.AdminApp = (function () {
 
         container.innerHTML = list.map(dest => `
             <div class="admin-card-item">
-                <img src="${dest.image_url}" alt="${escapeHtml(dest.name)}" class="admin-card-img" onerror="this.src='/Images/destinations/munnar.jpg'">
+                <img src="${escapeHtml(dest.image_url)}" alt="${escapeHtml(dest.name)}" class="admin-card-img" onerror="this.style.display='none'">
                 <div class="admin-card-body">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
                         <h4 class="admin-card-title">${escapeHtml(dest.name)}</h4>

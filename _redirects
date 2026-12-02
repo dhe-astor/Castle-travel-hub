@@ -1,0 +1,4 @@
+/admin                    /admin/index.html  200
+/admin/login              /admin/login.html  200
+/castle%20travel%20hub/*  /:splat            301
+"/castle travel hub/*"    /:splat            301

@@ -7,7 +7,7 @@ Welcome to Castle Travel Hub — a lightweight, responsive travel site template 
 
 ## Demo
 
-Open the site locally: [castle travel hub/index.html](castle travel hub/index.html)
+Open the site locally: [index.html](index.html)
 
 ## Preview
 
